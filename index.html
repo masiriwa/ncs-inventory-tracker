@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NCS Academy Inventory</title>
+<style>
+:root{--bg:#f6f7fa;--card:#fff;--tx:#14213d;--mu:#667085;--nv:#0B2545;--gd:#C9A227;--ok:#1b8a5a;--bad:#c0392b;--wr:#d98e04;--bd:#dde1e8}
+@media(prefers-color-scheme:dark){:root{--bg:#10141c;--card:#1a2030;--tx:#e8ebf2;--mu:#9aa3b5;--nv:#7aa2e3;--bd:#2c3448}}
+.av{width:34px;height:34px;border-radius:50%;object-fit:cover;background:var(--nv);color:#fff;display:inline-flex;align-items:center;justify-content:center;font-weight:700;flex:none}.av.big{width:96px;height:96px;font-size:36px}header .av{background:#fff3;border:1px solid #fff6}
+*{box-sizing:border-box}body{margin:0;font:15px system-ui,sans-serif;background:var(--bg);color:var(--tx)}
+header{background:var(--hd,#0B2545);color:#fff;padding:14px 18px;border-bottom:4px solid var(--gd);display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+header h1{font-size:18px;margin:0;flex:1;display:flex;gap:10px;align-items:center}header img{height:34px}
+nav{display:flex;gap:6px;padding:10px 18px;flex-wrap:wrap}nav button.on{background:var(--nv);color:#fff}
+main{padding:0 18px 40px;max-width:1000px;margin:auto}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:14px;margin:10px 0}
+input,select,textarea,button{font:inherit;padding:8px;border:1px solid var(--bd);border-radius:8px;background:var(--card);color:var(--tx)}
+textarea{width:100%;min-height:70px}button{cursor:pointer}button.p{background:var(--gd);border-color:var(--gd);color:#111;font-weight:600}
+button.d{color:var(--bad)}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0;align-items:center}.row>*{flex:1;min-width:130px}.row>button{flex:none}
+.mu{color:var(--mu);font-size:13px}h2,h3{margin:14px 0 6px}
+.st{cursor:pointer;display:flex;justify-content:space-between;gap:8px;align-items:center}
+.tag{display:inline-block;font-size:12px;padding:2px 8px;border-radius:12px;background:var(--bd);margin:2px 4px 2px 0}
+.tag.bad{background:var(--bad);color:#fff}.tag.wr{background:var(--wr);color:#fff}.tag.ok{background:var(--ok);color:#fff}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
+.big{font-size:26px;font-weight:700}
+label.f{display:block;font-size:12px;color:var(--mu);margin-bottom:2px}.f+*{width:100%}
+.fld{flex:1;min-width:130px}.fld>*:not(label){width:100%}
+.paper{background:#fff;color:#000;padding:14px;border-radius:8px;overflow-x:auto}
+#rep{display:none}
+@media print{body>*:not(#rep){display:none!important}#rep{display:block;color:#000;background:#fff;padding:0}}
+</style></head><body>
+<header><h1 id="hn">Inventory Tracker</h1><span id="who" style="font-size:13px"></span><button id="so" onclick="fa.signOut()" style="display:none">Sign out</button></header>
+<nav id="nav" style="display:none"></nav>
+<main id="m"></main><div id="rep"></div>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+<script>
+const $=id=>document.getElementById(id),v=id=>$(id).value.trim();
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+/* ===== CHANGE ONLY THESE LINES to rebrand (name, colours, logo as a data: image or leave '') ===== */
+/* CLIENT SETTINGS 1: name, two colours, logo (build_client.py fills these in) */
+const BRAND={name:'NCS Academy',c1:'#0E4C7A',c2:'#F28C28',logo:'https://www.nestracs.com/wp-content/uploads/2025/11/logo-nestra.webp'};
+/* CLIENT SETTINGS 2: starting sections. Format ['name', 1 if tools of this section need maintenance else 0]. Staff can change them later on the Items tab. */
+const DEFSEC=[['Electronic components',0],['Programmable components / Modules',0],['Small tools',0],['Big tools',1],['Consumables',0]];
+/* ===== FIREBASE CONFIG: paste the four values of your NEW Firebase project ===== */
+const FB={apiKey:'AIzaSyD1xvkkmdIEQ6p61IpV7R631YXEZsPGxDg',authDomain:'ncs-lab-inventory.firebaseapp.com',projectId:'ncs-lab-inventory',appId:'1:853323564119:web:497b3e6df08007adc74f12'};
+/* ============================================================================================ */
+const ok=!FB.apiKey.startsWith('PASTE');let fa,fs;{const R=document.documentElement.style;R.setProperty('--hd',BRAND.c1);R.setProperty('--nv',BRAND.c1);R.setProperty('--gd',BRAND.c2)}if(ok){firebase.initializeApp(FB);fa=firebase.auth();fs=firebase.firestore()}
+const TS=()=>firebase.firestore.FieldValue.serverTimestamp(),INC=n=>firebase.firestore.FieldValue.increment(n);
+let CATS=[];
+const STAT=['OK','Spoiled','Damaged','Missing / lost','Expired'],COND=['Working','Needs repair','Out of service'];
+const MTYPE=['Routine service','Inspection','Repair','Calibration','Part replaced','Cleaning / lubrication'];
+const RCOND=['Good','Damaged','Partly lost','Consumed / used up'];
+const p2=n=>String(n).padStart(2,'0');
+const today=()=>{const t=new Date();return t.getFullYear()+'-'+p2(t.getMonth()+1)+'-'+p2(t.getDate())};
+const addDays=(d,n)=>{const x=new Date(d+'T12:00:00Z');x.setUTCDate(x.getUTCDate()+n);return x.toISOString().slice(0,10)};
+let me=null,creating=false,T=0,EDIT=null,RET=null,VC=null,NC=null,FC='',FQ='',db={items:[],stockIns:[],loans:[],counts:[],maint:[],team:[],sections:[]};
+const rows=async q=>(await q.get()).docs.map(d=>({id:d.id,...d.data()}));
+const dsc=(a,b)=>(b.date||'').localeCompare(a.date||'')||((b.createdAt?.seconds||0)-(a.createdAt?.seconds||0));
+const secSort=(a,b)=>(a.order||0)-(b.order||0)||a.name.localeCompare(b.name);
+async function loadAll(){
+  const[i,s,l,c,m,sc]=await Promise.all(['items','stockIns','loans','counts','maintenance','sections'].map(n=>rows(fs.collection(n))));db.sections=sc.sort(secSort);
+  if(!db.sections.length&&isK()){const b=fs.batch();DEFSEC.forEach((d,k)=>b.set(fs.collection('sections').doc(),{name:d[0],order:k+1,maint:!!d[1],createdAt:TS()}));await b.commit();db.sections=(await rows(fs.collection('sections'))).sort(secSort)}
+  CATS=db.sections.map(s=>s.name);
+  db.items=i.sort((a,b)=>a.name.localeCompare(b.name));db.stockIns=s.sort(dsc);
+  db.loans=l.sort((a,b)=>(b.dateRequested||'').localeCompare(a.dateRequested||'')||((b.createdAt?.seconds||0)-(a.createdAt?.seconds||0)));
+  db.counts=c.sort(dsc);db.maint=m.sort(dsc);
+  db.team=me.role==='admin'?await rows(fs.collection('profiles')):[];}
+async function run(f){try{await f();await loadAll()}catch(e){alert(e.message)}render()}
+const isK=()=>me&&(me.role==='admin'||me.role==='keeper');
+const item=id=>db.items.find(x=>x.id===id);
+const out=id=>db.loans.filter(l=>l.itemId===id&&l.status==='approved').reduce((a,l)=>a+l.qty,0);
+const pend=()=>db.loans.filter(l=>l.status==='requested').length;
+const catOrder=c=>CATS.indexOf(c);
+const allCats=L=>[...CATS,...[...new Set(L.map(x=>x.category))].filter(c=>!CATS.includes(c))];
+const byCat=L=>allCats(L).map(c=>[c,L.filter(x=>x.category===c)]).filter(g=>g[1].length);
+const isMaint=c=>(db.sections.find(s=>s.name===c)||{}).maint===true;
+const itemOpts=(sel,first)=>{const AC=allCats(db.items),cs=first?[first,...AC.filter(c=>c!==first)]:AC;return cs.map(c=>{const L=db.items.filter(x=>x.category===c);return L.length?`<optgroup label="${esc(c)}">${L.map(x=>`<option value="${x.id}" ${x.id===sel?'selected':''}>${esc(x.name)} (${x.qty} ${esc(x.unit)} in store)</option>`).join('')}</optgroup>`:''}).join('')};
+function shrink(f,cb){const r=new FileReader();r.onload=()=>{const i=new Image();i.onload=()=>{const z=240,k=Math.min(i.width,i.height),c=document.createElement('canvas');c.width=c.height=z;c.getContext('2d').drawImage(i,(i.width-k)/2,(i.height-k)/2,k,k,0,0,z,z);cb(c.toDataURL('image/jpeg',.8))};i.onerror=()=>{alert('Could not read that image');cb(null)};i.src=r.result};r.readAsDataURL(f)}
+const av=(ph,n,c='')=>ph?`<img class="av ${c}" src="${ph}">`:`<span class="av ${c}">${esc((n||'?')[0].toUpperCase())}</span>`;
+const fld=(l,h)=>`<div class="fld"><label class="f">${l}</label>${h}</div>`;
+/* ---------- login ---------- */
+async function mkProfile(u,name,photo){const first=!(await fs.doc('config/admin').get()).exists,b=fs.batch();
+  if(first)b.set(fs.doc('config/admin'),{uid:u.uid});
+  b.set(fs.doc('profiles/'+u.uid),{name,email:u.email,role:first?'admin':'staff',approved:first,photo:photo||null,createdAt:TS()});await b.commit()}
+async function boot(u){me=null;
+  try{if(u&&!creating){let p=await fs.doc('profiles/'+u.uid).get();if(!p.exists){await mkProfile(u,u.displayName||u.email);p=await fs.doc('profiles/'+u.uid).get()}
+    me={id:u.uid,...p.data()};me.ok=me.role==='admin'||me.approved===true;if(me.ok)await loadAll()}}catch(e){alert(e.message)}render()}
+if(ok)fa.onAuthStateChanged(boot);else render();
+function authView(){return `<div class="card"><h2 style="margin-top:0">${esc(BRAND.name)} login</h2><div class="row"><input id="ae" type="email" placeholder="Email"><input id="ap" type="password" placeholder="Password (6+ characters)"></div>
+  <div class="row"><input id="an" placeholder="Your name (new accounts only)"></div><div class="row">${fld('Profile picture (optional, new accounts only)','<input id="ai" type="file" accept="image/*">')}</div><div class="row"><button class="p" onclick="doAuth(0)">Sign in</button><button onclick="doAuth(1)">Create account</button></div>
+  <p class="mu"><a href="#" onclick="resetPw();return false" style="color:inherit">Forgot password?</a></p>
+  <p class="mu">New accounts need admin approval before they can see the inventory.</p></div>`}
+async function doAuth(up){const email=v('ae'),password=$('ap').value,name=v('an')||email,f=$('ai').files[0];
+  try{if(up){creating=true;const c=await fa.createUserWithEmailAndPassword(email,password);await c.user.updateProfile({displayName:name});await mkProfile(c.user,name,f?await new Promise(r=>shrink(f,r)):null);creating=false;boot(c.user)}
+  else await fa.signInWithEmailAndPassword(email,password)}catch(e){creating=false;alert(authMsg(e));if(fa.currentUser)boot(fa.currentUser)}}
+function authMsg(e){const m={'auth/email-already-in-use':'This email already has an account. Click Sign in instead (use Forgot password? if needed).','auth/wrong-password':'Wrong password. Try again or use Forgot password?','auth/invalid-credential':'Wrong email or password. Try again or use Forgot password?','auth/user-not-found':'No account for this email. Click Create account.','auth/weak-password':'Password too weak. Use at least 6 characters.','auth/invalid-email':'That email address does not look right.','auth/too-many-requests':'Too many attempts. Wait a few minutes.','auth/network-request-failed':'Network problem. Check your internet.'};return m[e.code]||e.message}
+async function resetPw(){const e=v('ae');if(!e)return alert('Type your email in the Email box first, then click Forgot password?');
+  try{await fa.sendPasswordResetEmail(e);alert('Password reset email sent to '+e+'. Check inbox and spam.')}catch(x){alert(authMsg(x))}}
+const pendingView=()=>`<div class="card"><h2 style="margin-top:0">Waiting for approval</h2><p>Your account (${esc(me.email)}) exists, but the admin must approve it first.</p><button onclick="boot(fa.currentUser)">Check again</button></div>`;
+/* ---------- shell ---------- */
+const TABS=['Home','Items','Stock in','Borrowing','Stock take','Maintenance','Reports','Team','My profile'];
+function tab(n){T=n;EDIT=RET=VC=NC=null;render()}
+function render(){const A=me&&me.ok;$('nav').style.display=A?'flex':'none';
+  if(A)$('nav').innerHTML=TABS.map((t,i)=>i===7&&me.role!=='admin'?'':`<button class="${T===i?'on':''}" onclick="tab(${i})">${t}${i===3&&pend()?' ('+pend()+')':''}</button>`).join('');
+  $('hn').innerHTML=(BRAND.logo?`<img src="${BRAND.logo}">`:'')+esc(BRAND.name)+' Inventory';document.title=BRAND.name+' Inventory';
+  $('who').innerHTML=me?`<span style="cursor:pointer;display:inline-flex;align-items:center;gap:8px" onclick="if(me.ok)tab(8)">${av(me.photo,me.name)}${esc(me.name)} (${esc(me.role)})</span>`:'';$('so').style.display=me?'':'none';
+  $('m').innerHTML=!ok?'<div class="card">Open the HTML file and paste your Firebase values near the top of the script (see the README).</div>':!me?authView():!me.ok?pendingView():[dash,items,stockin,borrow,stocktake,maint,reports,team,profileView][T]();}
+/* ---------- home ---------- */
+function dash(){const t=today(),lc=db.counts[0],low=db.items.filter(x=>x.minQty>0&&x.qty<=x.minQty),od=db.loans.filter(l=>l.status==='approved'&&l.dueDate&&l.dueDate<t),
+  md=db.items.filter(x=>isMaint(x.category)&&((x.nextDue&&x.nextDue<=addDays(t,14))||x.condition!=='Working')),pd=pend();
+  const days=lc?Math.round((new Date(t)-new Date(lc.date))/864e5):null;
+  return `<div class="grid"><div class="card"><div class="mu">Last stock take</div><div class="big">${lc?esc(lc.date):'Never'}</div><div class="mu">${lc?days+' days ago':'Do the first stock take'}</div></div>
+  <div class="card" onclick="tab(3)" style="cursor:pointer"><div class="mu">Waiting for approval</div><div class="big">${pd}</div></div>
+  <div class="card" onclick="tab(3)" style="cursor:pointer"><div class="mu">Items out on loan</div><div class="big">${db.loans.filter(l=>l.status==='approved').length}</div><div class="mu">${od.length} overdue</div></div>
+  <div class="card" onclick="tab(5)" style="cursor:pointer"><div class="mu">Tools needing maintenance</div><div class="big">${md.length}</div></div></div>
+  <div class="card"><b>Stock by section</b>${allCats(db.items).map(c=>{const L=db.items.filter(x=>x.category===c);return `<div class="row" style="margin:2px 0"><span>${esc(c)}</span><span class="mu" style="text-align:right">${L.length} items · ${L.reduce((a,x)=>a+x.qty,0)} units</span></div>`}).join('')}</div>
+  ${low.length?`<div class="card"><b>Low stock</b>${low.map(x=>`<div>${esc(x.name)} <span class="tag wr">${x.qty} ${esc(x.unit)} left (min ${x.minQty})</span></div>`).join('')}</div>`:''}
+  ${od.length?`<div class="card"><b>Overdue returns</b>${od.map(l=>`<div>${esc(l.itemName)} × ${l.qty} · ${esc(l.borrower)} <span class="tag bad">due ${esc(l.dueDate)}</span></div>`).join('')}</div>`:''}
+  ${md.length?`<div class="card"><b>Maintenance attention</b>${md.map(x=>`<div>${esc(x.name)} ${mTag(x)}</div>`).join('')}</div>`:''}`}
+const mTag=x=>{const t=today();return (x.condition!=='Working'?`<span class="tag bad">${esc(x.condition)}</span>`:'')+(x.nextDue?(x.nextDue<=t?`<span class="tag bad">service overdue ${esc(x.nextDue)}</span>`:x.nextDue<=addDays(t,14)?`<span class="tag wr">due ${esc(x.nextDue)}</span>`:`<span class="tag ok">next ${esc(x.nextDue)}</span>`):'')};
+/* ---------- items ---------- */
+function items(){if(EDIT)return itemEdit();
+  return (isK()?`<div class="card"><b>Add a new item</b><div class="row">${fld('Name *','<input id="in">')}${fld('Section *',`<select id="ic">${allCats(db.items).map(c=>`<option>${esc(c)}</option>`).join('')}</select>`)}${fld('Unit * (pcs, boxes, litres...)','<input id="iu" value="pcs">')}</div>
+  <div class="row">${fld('Opening quantity *','<input id="iq" type="number" min="0" value="0">')}${fld('Storage location *','<input id="il" placeholder="Shelf / cupboard / room">')}${fld('Tag or serial no.','<input id="it">')}</div>
+  <div class="row">${fld('Low-stock level (optional)','<input id="im" type="number" min="0">')}${fld('Service every N days (tools)','<input id="iv" type="number" min="0">')}<button class="p" onclick="addItem()">Save item</button></div></div>`:'')
+  +(isK()?secCard():'')+`<div class="row"><select id="fc" onchange="FC=this.value;$('il2').innerHTML=il()"><option value="">All sections</option>${allCats(db.items).map(c=>`<option ${FC===c?'selected':''}>${esc(c)}</option>`).join('')}</select><input placeholder="Search items" value="${esc(FQ)}" oninput="FQ=this.value;$('il2').innerHTML=il()"></div><div id="il2">${il()}</div>`}
+function il(){const L=db.items.filter(x=>(!FC||x.category===FC)&&x.name.toLowerCase().includes(FQ.toLowerCase()));
+  return byCat(L).map(([c,A])=>`<h3>${esc(c)}</h3>`+A.map(x=>{const o=out(x.id);return `<div class="card st" ${isK()?`onclick="EDIT='${x.id}';render()"`:''}><div><b>${esc(x.name)}</b>${x.tag?' · '+esc(x.tag):''}<div class="mu">${esc(x.location)}${o?' · '+o+' on loan':''}</div>${x.minQty>0&&x.qty<=x.minQty?'<span class="tag wr">Low stock</span>':''}${x.condition&&x.condition!=='Working'?`<span class="tag bad">${esc(x.condition)}</span>`:''}</div><div class="big">${x.qty}<span class="mu"> ${esc(x.unit)}</span></div></div>`}).join('')).join('')||'<p class="mu">No items yet.</p>'}
+function addItem(){const n=v('in'),cat=$('ic').value,u=v('iu'),q=parseFloat($('iq').value),loc=v('il');
+  if(!cat)return alert('Add a section first (Manage sections).');
+  if(!n||!u||!loc||isNaN(q)||q<0)return alert('Please fill Name, Unit, Opening quantity and Storage location.');
+  if(db.items.some(x=>x.name.toLowerCase()===n.toLowerCase()&&x.category===cat))return alert('This item already exists in that section.');
+  run(async()=>{const b=fs.batch(),r=fs.collection('items').doc();
+    b.set(r,{name:n,category:cat,unit:u,qty:q,minQty:parseFloat($('im').value)||0,location:loc,tag:v('it'),intervalDays:parseInt($('iv').value)||0,condition:'Working',nextDue:'',lastService:'',lastCounted:'',createdAt:TS()});
+    if(q>0)b.set(fs.collection('stockIns').doc(),{itemId:r.id,itemName:n,category:cat,qty:q,date:today(),supplier:'Opening stock',ref:'',notes:'Opening stock when item was created',by:me.id,byName:me.name,createdAt:TS()});
+    await b.commit()})}
+function itemEdit(){const x=item(EDIT);if(!x){EDIT=null;return items()}
+  return `<div class="card"><b>Edit item</b><div class="row">${fld('Name *',`<input id="en" value="${esc(x.name)}">`)}${fld('Section *',`<select id="ec">${allCats(db.items).map(c=>`<option ${c===x.category?'selected':''}>${esc(c)}</option>`).join('')}</select>`)}${fld('Unit *',`<input id="eu" value="${esc(x.unit)}">`)}</div>
+  <div class="row">${fld('Storage location *',`<input id="el" value="${esc(x.location)}">`)}${fld('Tag or serial no.',`<input id="et" value="${esc(x.tag||'')}">`)}${fld('Low-stock level',`<input id="em" type="number" value="${x.minQty||0}">`)}${fld('Service every N days',`<input id="ev" type="number" value="${x.intervalDays||0}">`)}</div>
+  <p class="mu">In store now: ${x.qty} ${esc(x.unit)}. To change the quantity use Stock in, Borrowing or Stock take, so there is always a record.</p>
+  <div class="row"><button class="p" onclick="saveItem()">Save changes</button><button onclick="EDIT=null;render()">Cancel</button>${me.role==='admin'?'<button class="d" onclick="delItem()">Delete item</button>':''}</div></div>`}
+function saveItem(){const n=v('en'),u=v('eu'),l=v('el');if(!n||!u||!l)return alert('Name, unit and location are required.');
+  run(async()=>{await fs.doc('items/'+EDIT).update({name:n,category:$('ec').value,unit:u,location:l,tag:v('et'),minQty:parseFloat($('em').value)||0,intervalDays:parseInt($('ev').value)||0});EDIT=null})}
+function delItem(){if(confirm('Delete this item permanently? Old reports keep their own copy of the name.'))run(async()=>{await fs.doc('items/'+EDIT).delete();EDIT=null})}
+let SO=false;
+function secCard(){return `<details class="card" ${SO?'open':''} ontoggle="SO=this.open"><summary><b>Manage sections</b> <span class="mu">add, rename, delete</span></summary>
+ ${db.sections.map(s=>{const n=db.items.filter(x=>x.category===s.name).length;return `<div class="row"><b style="flex:2">${esc(s.name)} <span class="mu">(${n} items)</span></b><label class="mu" style="flex:none"><input type="checkbox" ${s.maint?'checked':''} onchange="secMaint('${s.id}',this.checked)" style="padding:0"> tracks maintenance</label><button onclick="renSec('${s.id}')">Rename</button><button class="d" onclick="delSec('${s.id}')">Delete</button></div>`}).join('')}
+ <div class="row"><input id="sec" placeholder="New section name"><button class="p" onclick="addSec()">Add section</button></div>
+ <p class="mu">To move an item to another section: tap the item, change Section, Save changes. Renaming a section moves all its items automatically; old reports keep the old name.</p></details>`}
+function addSec(){const n=v('sec');if(!n)return alert('Type a section name.');if(CATS.some(c=>c.toLowerCase()===n.toLowerCase()))return alert('That section already exists.');
+  run(()=>fs.collection('sections').add({name:n,order:Math.max(0,...db.sections.map(s=>s.order||0))+1,maint:false,createdAt:TS()}))}
+function renSec(id){const s=db.sections.find(x=>x.id===id),n=(prompt('New name for this section:',s.name)||'').trim();if(!n||n===s.name)return;
+  if(CATS.some(c=>c.toLowerCase()===n.toLowerCase()))return alert('That name is already used.');
+  run(async()=>{await fs.doc('sections/'+id).update({name:n});const L=db.items.filter(x=>x.category===s.name);for(let k=0;k<L.length;k+=400){const b=fs.batch();L.slice(k,k+400).forEach(x=>b.update(fs.doc('items/'+x.id),{category:n}));await b.commit()}})}
+function delSec(id){const s=db.sections.find(x=>x.id===id);if(db.items.some(x=>x.category===s.name))return alert('Move the items in this section to another section first.');if(confirm('Delete the section "'+s.name+'"?'))run(()=>fs.doc('sections/'+id).delete())}
+const secMaint=(id,on)=>run(()=>fs.doc('sections/'+id).update({maint:on}));
+/* ---------- stock in ---------- */
+function stockin(){return (isK()?`<div class="card"><b>Record new stock brought in</b>${db.items.length?`<div class="row">${fld('Item *',`<select id="si">${itemOpts()}</select>`)}${fld('Quantity received *','<input id="sq" type="number" min="0" step="any">')}${fld('Date received *',`<input id="sd" type="date" value="${today()}">`)}</div>
+  <div class="row">${fld('Supplier / source *','<input id="ss">')}${fld('Invoice / receipt no.','<input id="sr">')}${fld('Notes (condition, damages...)','<input id="sn">')}</div><button class="p" onclick="addIn()">Save stock in</button>`:'<p class="mu">Add items first (Items tab).</p>'}</div>`:'<p class="mu">Only the store keeper or admin can record stock in.</p>')
+  +'<h3>Recent stock in</h3>'+(db.stockIns.slice(0,100).map(s=>`<div class="card"><b>${esc(s.itemName)}</b> + ${s.qty}<div class="mu">${esc(s.date)} · from ${esc(s.supplier)}${s.ref?' · ref '+esc(s.ref):''} · received by ${esc(s.byName)}${s.notes?'<br>'+esc(s.notes):''}</div></div>`).join('')||'<p class="mu">Nothing recorded yet.</p>')}
+function addIn(){const it=item($('si').value),q=parseFloat($('sq').value),d=$('sd').value,s=v('ss');
+  if(!it||!(q>0)||!d||!s)return alert('Please fill Item, Quantity, Date and Supplier.');
+  run(async()=>{const b=fs.batch();b.set(fs.collection('stockIns').doc(),{itemId:it.id,itemName:it.name,category:it.category,qty:q,date:d,supplier:s,ref:v('sr'),notes:v('sn'),by:me.id,byName:me.name,createdAt:TS()});
+    b.update(fs.doc('items/'+it.id),{qty:INC(q)});await b.commit()})}
+/* ---------- borrowing ---------- */
+function borrow(){const L=db.loans,t=today(),P=L.filter(l=>l.status==='requested'),O=L.filter(l=>l.status==='approved'),H=L.filter(l=>l.status==='returned'||l.status==='rejected').slice(0,60);
+  const who=l=>`<div class="mu">Borrower: <b>${esc(l.borrower)}</b> · purpose: ${esc(l.purpose)}<br>Requested by ${esc(l.requestedByName)} on ${esc(l.dateRequested)} · due back ${esc(l.dueDate)}${l.approvedByName?`<br>Approved by ${esc(l.approvedByName)}${l.dateOut?' · taken '+esc(l.dateOut):''}`:''}</div>`;
+  return `<div class="card"><b>Request to borrow an item</b>${db.items.length?`<div class="row">${fld('Item *',`<select id="lb">${itemOpts()}</select>`)}${fld('Quantity *','<input id="lq" type="number" min="0" step="any" value="1">')}${fld('Due back on *',`<input id="ld" type="date" value="${addDays(t,7)}">`)}</div>
+  <div class="row">${fld('Who is borrowing (name) *','<input id="lw">')}${fld('Purpose / project *','<input id="lp">')}<button class="p" onclick="reqLoan()">Send request</button></div>`:'<p class="mu">Add items first.</p>'}</div>`
+  +(RET?retForm():'')
+  +`<h3>Waiting for approval (${P.length})</h3>`+(P.map(l=>`<div class="card"><b>${esc(l.itemName)} × ${l.qty} ${esc(l.unit||'')}</b>${who(l)}${isK()?`<div class="row"><button class="p" onclick="apLoan('${l.id}')">Approve &amp; issue</button><button class="d" onclick="rejLoan('${l.id}')">Reject</button></div>`:'<div class="mu">Waiting for the store keeper.</div>'}</div>`).join('')||'<p class="mu">None.</p>')
+  +`<h3>Currently out (${O.length})</h3>`+(O.map(l=>`<div class="card"><b>${esc(l.itemName)} × ${l.qty} ${esc(l.unit||'')}</b> ${l.dueDate&&l.dueDate<t?'<span class="tag bad">OVERDUE</span>':''}${who(l)}${isK()?`<div class="row"><button class="p" onclick="RET='${l.id}';render();scrollTo(0,0)">Mark returned</button></div>`:''}</div>`).join('')||'<p class="mu">Nothing is out.</p>')
+  +`<h3>History</h3>`+(H.map(l=>`<div class="card"><b>${esc(l.itemName)} × ${l.qty}</b> <span class="tag ${l.status==='returned'?'ok':'bad'}">${l.status}</span>${who(l)}<div class="mu">${l.status==='returned'?`Returned ${esc(l.dateReturned)} · qty back ${l.qtyReturned} · ${esc(l.returnCondition)} · received by ${esc(l.receivedByName)}${l.returnNote?'<br>'+esc(l.returnNote):''}`:`Rejected by ${esc(l.approvedByName||'')}: ${esc(l.rejectReason||'')}`}</div></div>`).join('')||'<p class="mu">None yet.</p>')}
+function reqLoan(){const it=item($('lb').value),q=parseFloat($('lq').value),w=v('lw'),p=v('lp'),du=$('ld').value;
+  if(!it||!(q>0)||!w||!p||!du)return alert('Please fill Item, Quantity, Who is borrowing, Purpose and Due date.');
+  if(it.condition==='Out of service')return alert('This tool is marked Out of service and cannot be borrowed.');
+  if(q>it.qty)return alert('Only '+it.qty+' '+it.unit+' in store.');
+  run(()=>fs.collection('loans').add({itemId:it.id,itemName:it.name,category:it.category,unit:it.unit,qty:q,borrower:w,purpose:p,dateRequested:today(),dueDate:du,status:'requested',requestedBy:me.id,requestedByName:me.name,createdAt:TS()}))}
+function apLoan(id){const l=db.loans.find(x=>x.id===id),it=item(l.itemId);if(!it||it.qty<l.qty)return alert('Not enough in store ('+(it?it.qty:0)+').');
+  run(async()=>{const b=fs.batch();b.update(fs.doc('loans/'+id),{status:'approved',approvedBy:me.id,approvedByName:me.name,dateOut:today()});b.update(fs.doc('items/'+it.id),{qty:INC(-l.qty)});await b.commit()})}
+function rejLoan(id){const r=prompt('Reason for rejecting (required):');if(!r||!r.trim())return;
+  run(()=>fs.doc('loans/'+id).update({status:'rejected',approvedBy:me.id,approvedByName:me.name,rejectReason:r.trim()}))}
+function retForm(){const l=db.loans.find(x=>x.id===RET);return `<div class="card" style="border-color:var(--gd)"><b>Return: ${esc(l.itemName)} (${l.qty} taken by ${esc(l.borrower)})</b><div class="row">${fld('Quantity returned *',`<input id="rq" type="number" min="0" step="any" value="${l.qty}">`)}${fld('Condition *',`<select id="rc">${RCOND.map(c=>`<option>${c}</option>`).join('')}</select>`)}${fld('Note (required if not all returned in good condition)','<input id="rn">')}</div>
+  <div class="row"><button class="p" onclick="doRet()">Confirm return</button><button onclick="RET=null;render()">Cancel</button></div></div>`}
+function doRet(){const l=db.loans.find(x=>x.id===RET),q=parseFloat($('rq').value),c=$('rc').value,n=v('rn');
+  if(isNaN(q)||q<0||q>l.qty)return alert('Quantity returned must be between 0 and '+l.qty+'.');
+  if((q<l.qty||c!=='Good')&&!n)return alert('Please write a note explaining what is missing, damaged or used.');
+  run(async()=>{const b=fs.batch(),u={qty:INC(q)};if(c==='Damaged'&&q>0)u.condition='Needs repair';
+    b.update(fs.doc('loans/'+l.id),{status:'returned',dateReturned:today(),qtyReturned:q,returnCondition:c,returnNote:n,receivedBy:me.id,receivedByName:me.name});
+    b.update(fs.doc('items/'+l.itemId),u);await b.commit();RET=null})}
+/* ---------- stock take ---------- */
+function stocktake(){if(NC)return stForm();if(VC)return stView();
+  return (isK()?`<div class="card"><b>Stock take</b><p class="mu">Count every item on the shelf (items out on loan are not counted). The report compares with the previous stock take and lists everything missed.</p><button class="p" onclick="startCount()" ${db.items.length?'':'disabled'}>Start a new stock take</button></div>`:'')
+  +'<h3>Previous stock takes</h3>'+(db.counts.map(c=>`<div class="card"><b>${esc(c.date)}</b> · counted by ${esc(c.countedBy)}<div class="mu">${c.summary.counted} of ${c.summary.total} items counted · ${c.summary.notCounted} not counted · ${c.summary.issues} with problems</div><div class="row"><button onclick="VC='${c.id}';render();scrollTo(0,0)">View report</button><button onclick="dl(countReport('${c.id}'),'Stock_take_${esc(c.date)}','doc')">Word</button><button onclick="dl(countReport('${c.id}'),'Stock_take_${esc(c.date)}','pdf')">PDF</button></div></div>`).join('')||'<p class="mu">No stock take yet.</p>')}
+function startCount(){const prev=db.counts[0],pm={};(prev?.lines||[]).forEach(l=>pm[l.itemId]=l);
+  NC={items:allCats(db.items).flatMap(c=>db.items.filter(x=>x.category===c)).map(x=>({itemId:x.id,name:x.name,category:x.category,unit:x.unit,expected:x.qty,onLoan:out(x.id),prev:pm[x.id]?pm[x.id].counted:undefined}))};render();scrollTo(0,0)}
+function stForm(){let last='';
+  return `<div class="card"><b>New stock take</b><div class="row">${fld('Date *',`<input id="cd" type="date" value="${today()}">`)}${fld('Counted by *',`<input id="cb" value="${esc(me.name)}">`)}</div>
+  <p class="mu">Enter what you physically count. If it differs from the system, or the status is not OK, you must write a note. Leave blank only if you could not count it: it will be listed as "not counted".</p></div>`
+  +NC.items.map((x,i)=>{const h=x.category!==last?`<h3>${esc(x.category)}</h3>`:'';last=x.category;
+    return h+`<div class="card"><b>${esc(x.name)}</b> <span class="mu">system: ${x.expected} ${esc(x.unit)}${x.onLoan?' · '+x.onLoan+' out on loan':''}${x.prev!==undefined?' · last count: '+(x.prev===null?'not counted':x.prev):''}</span>
+    <div class="row"><input id="c${i}" type="number" min="0" step="any" placeholder="Counted"><select id="s${i}">${STAT.map(s=>`<option>${s}</option>`).join('')}</select><input id="n${i}" placeholder="Note (spoiled / missing / reason for difference)" style="flex:3"></div></div>`}).join('')
+  +`<div class="card"><label class="f">General notes about this stock take</label><textarea id="cn"></textarea><div class="row"><button class="p" onclick="saveCount()">Save stock take</button><button onclick="NC=null;render()">Cancel</button></div></div>`}
+async function saveCount(){const d=$('cd').value,by=v('cb');if(!d||!by)return alert('Date and Counted by are required.');
+  const lines=[];let unc=0,iss=0;
+  for(let i=0;i<NC.items.length;i++){const x=NC.items[i],c=$('c'+i).value,s=$('s'+i).value,n=v('n'+i),cn=c===''?null:parseFloat(c);
+    if(cn!==null&&(isNaN(cn)||cn<0))return alert('Invalid count for '+x.name);
+    if(cn===null&&s!=='OK')return alert('Enter the counted quantity (0 if none found) for '+x.name+' because its status is '+s+'.');
+    if(cn!==null&&(cn!==x.expected||s!=='OK')&&!n)return alert('Please write a note for '+x.name+' (difference or status '+s+').');
+    if(cn===null)unc++;else if(cn!==x.expected||s!=='OK')iss++;
+    lines.push({itemId:x.itemId,name:x.name,category:x.category,unit:x.unit,expected:x.expected,onLoan:x.onLoan,counted:cn,status:cn===null?'Not counted':s,note:n})}
+  if(unc&&!confirm(unc+' item(s) were not counted. They will be listed as missing from this stock take. Save anyway?'))return;
+  run(async()=>{await fs.collection('counts').add({date:d,countedBy:by,notes:v('cn')||'',lines,summary:{total:lines.length,counted:lines.length-unc,notCounted:unc,issues:iss},by:me.id,byName:me.name,createdAt:TS()});
+    const U=lines.filter(l=>l.counted!==null);for(let k=0;k<U.length;k+=400){const b=fs.batch();U.slice(k,k+400).forEach(l=>b.update(fs.doc('items/'+l.itemId),{qty:l.counted,lastCounted:d,lastStatus:l.status}));await b.commit()}
+    NC=null})}
+function stView(){const c=db.counts.find(x=>x.id===VC);if(!c){VC=null;return stocktake()}
+  return `<div class="row"><button onclick="VC=null;render()">← Back</button><button class="p" onclick="dl(countReport('${c.id}'),'Stock_take_${esc(c.date)}','doc')">Download Word</button><button class="p" onclick="dl(countReport('${c.id}'),'Stock_take_${esc(c.date)}','pdf')">Download PDF</button></div><div class="paper">${countReport(c.id)}</div>`}
+/* ---------- maintenance ---------- */
+function maint(){const t=today(),tools=db.items.filter(x=>isMaint(x.category)||db.maint.some(m=>m.itemId===x.id));
+  return (isK()?`<div class="card" id="mf"><b>Log maintenance</b>${db.items.length?`<div class="row">${fld('Tool / item *',`<select id="mi">${itemOpts('',(db.sections.find(s=>s.maint)||{}).name)}</select>`)}${fld('Type *',`<select id="mt">${MTYPE.map(x=>`<option>${x}</option>`).join('')}</select>`)}${fld('Date *',`<input id="md" type="date" value="${t}">`)}</div>
+  <div class="row">${fld('Done by *','<input id="mb" placeholder="Technician / company">')}${fld('Cost (optional)','<input id="mc" type="number" min="0">')}${fld('Condition after *',`<select id="mo">${COND.map(x=>`<option>${x}</option>`).join('')}</select>`)}${fld('Next service due (blank = automatic)','<input id="mn" type="date">')}</div>
+  <label class="f">What was done / found *</label><textarea id="mx"></textarea><button class="p" onclick="addMaint()">Save maintenance</button>`:'<p class="mu">Add items first.</p>'}</div>`:'')
+  +'<h3>Tools and maintenance history</h3>'+(tools.map(x=>{const H=db.maint.filter(m=>m.itemId===x.id);return `<div class="card"><div class="st" style="cursor:default"><div><b>${esc(x.name)}</b>${x.tag?' · '+esc(x.tag):''}<div class="mu">${esc(x.location)} · last service: ${esc(x.lastService||'never')}${x.intervalDays?' · every '+x.intervalDays+' days':''}</div>${mTag(x)}</div>${isK()?`<button onclick="$('mi').value='${x.id}';$('mf').scrollIntoView()">Log</button>`:''}</div>
+    ${H.length?`<details><summary class="mu">History (${H.length})</summary>${H.map(m=>`<div class="mu" style="margin:6px 0;border-left:3px solid var(--gd);padding-left:8px"><b>${esc(m.date)} · ${esc(m.type)}</b> · ${esc(m.doneBy)}${m.cost?' · cost '+m.cost:''} · after: ${esc(m.condition)}<br>${esc(m.description)}</div>`).join('')}</details>`:''}</div>`}).join('')||'<p class="mu">No tools yet. In Items, open Manage sections, tick "tracks maintenance" on a section, and add tools to it.</p>')}
+function addMaint(){const it=item($('mi').value),d=$('md').value,by=v('mb'),x=v('mx');if(!it||!d||!by||!x)return alert('Please fill Tool, Date, Done by and What was done.');
+  let nd=$('mn').value||(it.intervalDays?addDays(d,it.intervalDays):'');
+  run(async()=>{const b=fs.batch();b.set(fs.collection('maintenance').doc(),{itemId:it.id,itemName:it.name,type:$('mt').value,date:d,doneBy:by,cost:parseFloat($('mc').value)||0,description:x,condition:$('mo').value,nextDue:nd,by:me.id,byName:me.name,createdAt:TS()});
+    b.update(fs.doc('items/'+it.id),{condition:$('mo').value,lastService:d,nextDue:nd});await b.commit()})}
+/* ---------- reports ---------- */
+function reports(){return `<div class="card"><b>Current inventory report</b><div class="mu">Everything in store now, the previous stock-take record, items missed in it, and items added since.</div><div class="row"><button class="p" onclick="dl(invReport(),'Inventory','doc')">Word</button><button class="p" onclick="dl(invReport(),'Inventory','pdf')">PDF</button></div></div>
+  <div class="card"><b>Stock-take report</b><div class="mu">Compares a stock take with the one before it, lists what was not counted and notes on spoiled or missing items.</div><div class="row"><select id="rs">${db.counts.map(c=>`<option value="${c.id}">${esc(c.date)} · ${esc(c.countedBy)}</option>`).join('')}</select></div>
+  <div class="row"><button class="p" onclick="rpC('doc')">Word</button><button class="p" onclick="rpC('pdf')">PDF</button></div></div>
+  <div class="card"><b>Borrowing report</b><div class="mu">Who took what, who approved, and when it came back.</div><div class="row"><button class="p" onclick="dl(loanReport(),'Borrowing','doc')">Word</button><button class="p" onclick="dl(loanReport(),'Borrowing','pdf')">PDF</button></div></div>
+  <div class="card"><b>Maintenance report</b><div class="mu">Tool condition, due dates and service history.</div><div class="row"><button class="p" onclick="dl(maintReport(),'Maintenance','doc')">Word</button><button class="p" onclick="dl(maintReport(),'Maintenance','pdf')">PDF</button></div></div>`}
+function rpC(t){const id=$('rs').value;if(!id)return alert('No stock take yet.');const c=db.counts.find(x=>x.id===id);dl(countReport(id),'Stock_take_'+c.date,t)}
+const tbl=(h,r)=>r.length?`<table border="1" cellspacing="0" cellpadding="5" style="border-collapse:collapse;width:100%;font-size:10pt"><tr style="background:${BRAND.c1};color:#fff">${h.map(x=>`<th>${esc(x)}</th>`).join('')}</tr>${r.map(x=>`<tr>${x.map(y=>`<td>${esc(y)}</td>`).join('')}</tr>`).join('')}</table>`:'<p><i>None.</i></p>';
+const wrap=(title,body)=>`<div style="font-family:Calibri,Arial,sans-serif;color:#000">${BRAND.logo?`<img src="${BRAND.logo}" height="60">`:''}<h1 style="color:${BRAND.c1};border-bottom:3px solid ${BRAND.c2}">${esc(BRAND.name)}: ${esc(title)}</h1><p>Generated ${today()} by ${esc(me.name)}</p>${body}</div>`;
+const H2=t=>`<h2 style="color:${BRAND.c1}">${esc(t)}</h2>`;
+function invReport(){const lc=db.counts[0],lm={};(lc?.lines||[]).forEach(l=>lm[l.itemId]=l);
+  let b=lc?`<p><b>Previous stock take:</b> ${esc(lc.date)} by ${esc(lc.countedBy)}. ${lc.summary.counted} of ${lc.summary.total} items counted, ${lc.summary.issues} with problems.</p>`:'<p>No stock take done yet.</p>';
+  b+=H2('Inventory now, by section')+byCat(db.items).map(([c,A])=>`<h3>${esc(c)}</h3>`+tbl(['Item','Tag','Location','In store','On loan','Unit','Low level','Condition','Last counted'],A.map(x=>[x.name,x.tag||'',x.location,x.qty,out(x.id)||'',x.unit,x.minQty||'',x.condition||'Working',x.lastCounted||'never']))).join('');
+  if(lc){b+=H2('Missing from the last stock take (not counted)')+tbl(['Item','Section','Last known qty'],lc.lines.filter(l=>l.counted===null).map(l=>[l.name,l.category,l.expected]));
+    b+=H2('Spoiled, damaged or missing items noted at last stock take')+tbl(['Item','Status','Expected','Counted','Note'],lc.lines.filter(l=>l.counted!==null&&(l.status!=='OK'||l.counted!==l.expected)).map(l=>[l.name,l.status,l.expected,l.counted,l.note]));
+    b+=H2('Items added since the last stock take (need counting next time)')+tbl(['Item','Section','Qty'],db.items.filter(x=>!lm[x.id]).map(x=>[x.name,x.category,x.qty]))}
+  return wrap('Inventory Report',b)}
+function countReport(id){const i=db.counts.findIndex(x=>x.id===id),c=db.counts[i],pv=db.counts[i+1],pm={};(pv?.lines||[]).forEach(l=>pm[l.itemId]=l);
+  const L=c.lines,iss=L.filter(l=>l.counted!==null&&(l.status!=='OK'||l.counted!==l.expected));
+  let b=`<p><b>Stock-take date:</b> ${esc(c.date)}<br><b>Counted by:</b> ${esc(c.countedBy)}<br><b>Previous stock take:</b> ${pv?esc(pv.date)+' by '+esc(pv.countedBy):'none (this is the first)'}</p>
+  <p><b>Summary:</b> ${c.summary.total} items · ${c.summary.counted} counted · ${c.summary.notCounted} not counted · ${c.summary.issues} with differences or problems</p>${c.notes?`<p><b>General notes:</b> ${esc(c.notes)}</p>`:''}`;
+  b+=H2('1. Items missing from this stock take (not counted)')+tbl(['Item','Section','System qty','Previous count'],L.filter(l=>l.counted===null).map(l=>[l.name,l.category,l.expected,pm[l.itemId]?(pm[l.itemId].counted===null?'not counted':pm[l.itemId].counted):'new item']));
+  b+=H2('2. Spoiled, damaged, missing items and differences (notes)')+tbl(['Item','Status','System','Counted','Difference','Note'],iss.map(l=>[l.name,l.status,l.expected,l.counted,l.counted-l.expected,l.note]));
+  b+=H2('3. New inventory compared with previous record')+byCat(L).map(([cat,A])=>`<h3>${esc(cat)}</h3>`+tbl(['Item','Previous count','System qty','New count','Difference','Status','Note'],A.map(l=>[l.name,pm[l.itemId]?(pm[l.itemId].counted===null?'not counted':pm[l.itemId].counted):(pv?'new item':'-'),l.expected,l.counted===null?'NOT COUNTED':l.counted,l.counted===null?'':l.counted-l.expected,l.status,l.note]))).join('');
+  const lo=db.loans.filter(l=>l.status==='approved'&&l.dateOut&&l.dateOut<=c.date);
+  b+=H2('4. Stock received since the previous stock take')+tbl(['Date','Item','Qty','Supplier','Received by'],db.stockIns.filter(s=>(!pv||s.date>pv.date)&&s.date<=c.date).map(s=>[s.date,s.itemName,s.qty,s.supplier,s.byName]));
+  b+=H2('5. Items still out on loan')+tbl(['Item','Qty','Borrower','Approved by','Taken','Due'],lo.map(l=>[l.itemName,l.qty,l.borrower,l.approvedByName,l.dateOut,l.dueDate]));
+  return wrap('Stock-Take Report',b)}
+function loanReport(){const A=db.loans.filter(l=>l.status==='approved'),P=db.loans.filter(l=>l.status==='requested'),R=db.loans.filter(l=>l.status==='returned'||l.status==='rejected');
+  return wrap('Borrowing Report',H2('Currently out')+tbl(['Item','Qty','Borrower','Purpose','Requested by','Approved by','Taken','Due'],A.map(l=>[l.itemName,l.qty,l.borrower,l.purpose,l.requestedByName,l.approvedByName,l.dateOut,l.dueDate+(l.dueDate<today()?' (OVERDUE)':'')]))
+   +H2('Waiting for approval')+tbl(['Item','Qty','Borrower','Purpose','Requested by','Due'],P.map(l=>[l.itemName,l.qty,l.borrower,l.purpose,l.requestedByName,l.dueDate]))
+   +H2('Returned and rejected')+tbl(['Item','Qty','Borrower','Approved by','Taken','Returned','Qty back','Condition','Received by','Notes'],R.map(l=>[l.itemName,l.qty,l.borrower,l.approvedByName||'',l.dateOut||'',l.dateReturned||l.status,l.qtyReturned??'',l.returnCondition||'',l.receivedByName||'',l.returnNote||l.rejectReason||''])))}
+function maintReport(){const tools=db.items.filter(x=>isMaint(x.category)||db.maint.some(m=>m.itemId===x.id));
+  return wrap('Tool Maintenance Report',H2('Tool status')+tbl(['Tool','Tag','Condition','Last service','Next due','Service every (days)'],tools.map(x=>[x.name,x.tag||'',x.condition||'Working',x.lastService||'never',(x.nextDue||'')+(x.nextDue&&x.nextDue<today()?' (OVERDUE)':''),x.intervalDays||'']))
+   +H2('Maintenance history')+tbl(['Date','Tool','Type','Done by','Cost','Condition after','Details','Logged by'],db.maint.map(m=>[m.date,m.itemName,m.type,m.doneBy,m.cost||'',m.condition,m.description,m.byName])))}
+function dl(h,name,type){if(type==='pdf'){$('rep').innerHTML=h;setTimeout(()=>window.print(),50);return}
+  const b=new Blob(['<html xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8"></head><body>'+h+'</body></html>'],{type:'application/msword'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name.replace(/\W+/g,'_')+'.doc';a.click()}
+function profileView(){return `<div class="card"><div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">${av(me.photo,me.name,'big')}<div><b>${esc(me.name)}</b><div class="mu">${esc(me.email)} · ${esc(me.role)}</div></div></div>
+  <div class="row">${fld('Profile picture (optional)','<input id="pp" type="file" accept="image/*" onchange="setPhoto(this.files[0])">')}${me.photo?'<button onclick="setPhoto(null)">Remove picture</button>':''}</div></div>`}
+function setPhoto(f){const go=async d=>{try{await fs.doc('profiles/'+me.id).update({photo:d});me.photo=d;render()}catch(e){alert(e.message)}};if(!f)return go(null);shrink(f,d=>d&&go(d))}
+/* ---------- team and backup ---------- */
+function team(){const L=db.team.filter(p=>p.id!==me.id);
+  return `<div class="card"><b>People</b>`+(L.map(p=>`<div class="row"><div style="display:flex;gap:10px;align-items:center;flex:2">${av(p.photo,p.name)}<div><b>${esc(p.name)}</b><div class="mu">${esc(p.email)} · ${p.approved?'approved':'waiting for approval'}</div></div></div><select onchange="setRole('${p.id}',this.value)"><option value="staff" ${p.role==='staff'?'selected':''}>Staff (can request)</option><option value="keeper" ${p.role==='keeper'?'selected':''}>Store keeper (approves)</option></select><button class="${p.approved?'':'p'}" onclick="setAp('${p.id}',${!p.approved})">${p.approved?'Revoke':'Approve'}</button></div>`).join('')||'<p class="mu">No other people yet.</p>')+`</div>
+  <div class="card"><div class="row"><button onclick="exp()">Download full backup (JSON)</button><button onclick="expCsv()">Download items (CSV)</button></div></div>`}
+const setAp=(id,on)=>run(()=>fs.doc('profiles/'+id).update({approved:on})),setRole=(id,r)=>run(()=>fs.doc('profiles/'+id).update({role:r}));
+function save(name,txt,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type}));a.download=name;a.click()}
+const exp=()=>save('inventory_backup_'+today()+'.json',JSON.stringify({items:db.items,stockIns:db.stockIns,loans:db.loans,counts:db.counts,maintenance:db.maint},null,1),'application/json');
+const expCsv=()=>save('items_'+today()+'.csv','Name,Section,Qty,Unit,Location,Tag,Condition,LastCounted\n'+db.items.map(x=>[x.name,x.category,x.qty,x.unit,x.location,x.tag||'',x.condition,x.lastCounted||''].map(y=>'"'+String(y).replace(/"/g,'""')+'"').join(',')).join('\n'),'text/csv');
+</script></body></html>

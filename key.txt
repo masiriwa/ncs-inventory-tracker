@@ -1,0 +1,9 @@
+// Your web app's Firebase configuration
+const firebaseConfig = {
+  apiKey: "AIzaSyD1xvkkmdIEQ6p61IpV7R631YXEZsPGxDg",
+  authDomain: "ncs-lab-inventory.firebaseapp.com",
+  projectId: "ncs-lab-inventory",
+  storageBucket: "ncs-lab-inventory.firebasestorage.app",
+  messagingSenderId: "853323564119",
+  appId: "1:853323564119:web:497b3e6df08007adc74f12"
+};

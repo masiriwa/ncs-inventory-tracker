@@ -1,0 +1,72 @@
+// masih17_Firebase_Rules_Inventory.rules
+// For the NEW Firebase project of the Inventory Tracker.
+// Firestore Database -> Rules -> replace everything -> Publish.
+// New in masih17: editable sections (collection 'sections') and people can set their own profile picture.
+// Roles: admin (first account), keeper (store keeper: receives stock, approves loans, stock takes,
+// maintenance), staff (can only log borrow requests and read everything).
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function profilePath() { return /databases/$(database)/documents/profiles/$(request.auth.uid); }
+    function adminPath() { return /databases/$(database)/documents/config/admin; }
+    function hasProfile() { return signedIn() && exists(profilePath()); }
+    function prof() { return get(profilePath()).data; }
+    function isAdmin() { return hasProfile() && prof().role == 'admin'; }
+    function isMember() { return hasProfile() && (prof().role == 'admin' || prof().approved == true); }
+    function isKeeper() { return isAdmin() || (isMember() && prof().role == 'keeper'); }
+
+    match /config/admin {
+      allow read: if signedIn();
+      allow create: if signedIn() && !exists(adminPath())
+                    && request.resource.data.uid == request.auth.uid;
+    }
+
+    match /profiles/{uid} {
+      allow read: if signedIn() && (uid == request.auth.uid || isAdmin());
+      allow create: if signedIn() && uid == request.auth.uid && (
+        (request.resource.data.role == 'staff' && request.resource.data.approved == false)
+        || (request.resource.data.role == 'admin' && request.resource.data.approved == true
+            && !exists(adminPath()) && getAfter(adminPath()).data.uid == request.auth.uid));
+      allow update: if (isAdmin() && uid != request.auth.uid)
+        || (signedIn() && uid == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['photo']));
+      allow delete: if false;
+    }
+
+    match /sections/{id} {
+      allow read: if isMember();
+      allow create, update, delete: if isKeeper();
+    }
+    match /items/{id} {
+      allow read: if isMember();
+      allow create, update: if isKeeper();
+      allow delete: if isAdmin();
+    }
+    match /stockIns/{id} {
+      allow read: if isMember();
+      allow create: if isKeeper();
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+    match /loans/{id} {
+      allow read: if isMember();
+      allow create: if isMember() && request.resource.data.status == 'requested'
+                    && request.resource.data.requestedBy == request.auth.uid;
+      allow update: if isKeeper();
+      allow delete: if isAdmin();
+    }
+    match /counts/{id} {
+      allow read: if isMember();
+      allow create: if isKeeper();
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+    match /maintenance/{id} {
+      allow read: if isMember();
+      allow create, update: if isKeeper();
+      allow delete: if isAdmin();
+    }
+  }
+}
